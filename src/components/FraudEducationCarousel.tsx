@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 
 interface Slide {
   title: string;
@@ -39,27 +39,111 @@ const SLIDES: Slide[] = [
   },
 ];
 
+const AUTOPLAY_INTERVAL_MS = 5000;
+const SWIPE_THRESHOLD_PX = 40;
+
 export default function FraudEducationCarousel() {
   const [current, setCurrent] = useState(0);
+  const [isPointerDown, setIsPointerDown] = useState(false);
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
+
+  const startXRef = useRef<number | null>(null);
+  const autoplayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    const mediaQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+    const updatePreference = () => {
+      setPrefersReducedMotion(mediaQuery.matches);
+    };
+
+    updatePreference();
+    mediaQuery.addEventListener("change", updatePreference);
+
+    return () => {
+      mediaQuery.removeEventListener("change", updatePreference);
+    };
+  }, []);
+
+  const clearAutoplayTimer = useCallback(() => {
+    if (autoplayTimerRef.current) {
+      clearTimeout(autoplayTimerRef.current);
+      autoplayTimerRef.current = null;
+    }
+  }, []);
 
   const goTo = useCallback((index: number) => {
     setCurrent(index);
   }, []);
 
   const next = useCallback(() => {
-    setCurrent((prev) => Math.min(prev + 1, SLIDES.length - 1));
+    setCurrent((prev) => (prev + 1) % SLIDES.length);
   }, []);
 
   const prev = useCallback(() => {
-    setCurrent((prev) => Math.max(prev - 1, 0));
+    setCurrent((prev) => (prev - 1 + SLIDES.length) % SLIDES.length);
   }, []);
+
+  const resetAutoplay = useCallback(() => {
+    clearAutoplayTimer();
+
+    if (prefersReducedMotion || isPointerDown) {
+      return;
+    }
+
+    autoplayTimerRef.current = setTimeout(() => {
+      setCurrent((prev) => (prev + 1) % SLIDES.length);
+    }, AUTOPLAY_INTERVAL_MS);
+  }, [clearAutoplayTimer, isPointerDown, prefersReducedMotion]);
+
+  useEffect(() => {
+    resetAutoplay();
+
+    return () => {
+      clearAutoplayTimer();
+    };
+  }, [current, resetAutoplay, clearAutoplayTimer]);
+
+  const handlePointerDown = useCallback((clientX: number) => {
+    startXRef.current = clientX;
+    setIsPointerDown(true);
+    clearAutoplayTimer();
+  }, [clearAutoplayTimer]);
+
+  const handlePointerEnd = useCallback((clientX: number) => {
+    const startX = startXRef.current;
+
+    if (startX === null) {
+      setIsPointerDown(false);
+      return;
+    }
+
+    const deltaX = clientX - startX;
+
+    if (deltaX <= -SWIPE_THRESHOLD_PX) {
+      next();
+    } else if (deltaX >= SWIPE_THRESHOLD_PX) {
+      prev();
+    }
+
+    startXRef.current = null;
+    setIsPointerDown(false);
+  }, [next, prev]);
 
   const slide = SLIDES[current];
 
   return (
     <div className="bg-white border border-border rounded-2xl overflow-hidden">
       {/* Slide content */}
-      <div className="relative">
+      <div
+        className="relative"
+        onTouchStart={(event) => handlePointerDown(event.changedTouches[0].clientX)}
+        onTouchEnd={(event) => handlePointerEnd(event.changedTouches[0].clientX)}
+        onTouchCancel={() => {
+          startXRef.current = null;
+          setIsPointerDown(false);
+        }}
+      >
         <div className="p-6 space-y-4 min-h-[240px]">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-accent/10 text-accent flex items-center justify-center shrink-0">
@@ -73,28 +157,24 @@ export default function FraudEducationCarousel() {
         </div>
 
         {/* Navigation arrows */}
-        {current > 0 && (
-          <button
-            onClick={prev}
-            className="absolute left-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-white/80 border border-border shadow-sm flex items-center justify-center text-text-muted hover:text-text hover:bg-white transition-colors"
-            aria-label="前へ"
-          >
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-            </svg>
-          </button>
-        )}
-        {current < SLIDES.length - 1 && (
-          <button
-            onClick={next}
-            className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-white/80 border border-border shadow-sm flex items-center justify-center text-text-muted hover:text-text hover:bg-white transition-colors"
-            aria-label="次へ"
-          >
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-            </svg>
-          </button>
-        )}
+        <button
+          onClick={prev}
+          className="absolute left-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-white/80 border border-border shadow-sm flex items-center justify-center text-text-muted hover:text-text hover:bg-white transition-colors"
+          aria-label="前へ"
+        >
+          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
+          </svg>
+        </button>
+        <button
+          onClick={next}
+          className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-white/80 border border-border shadow-sm flex items-center justify-center text-text-muted hover:text-text hover:bg-white transition-colors"
+          aria-label="次へ"
+        >
+          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+          </svg>
+        </button>
       </div>
 
       {/* Dots + counter */}
